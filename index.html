@@ -1230,7 +1230,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
 
   // ================================================================ KONFIGURASI
   var APP = {
-    VERSION: '1.9.0',
+    VERSION: '1.9.1',
     // URL Web App Apps Script untuk hosting di luar Apps Script (GitHub Pages). Sudah ditanam di index.html
     // (baris window.CAREERDECK_API_URL di <head>), jadi aplikasi langsung terhubung tanpa halaman pengaturan.
     API_URL: String(window.CAREERDECK_API_URL || '').trim()
@@ -1300,7 +1300,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
   var IN_GAS = !!(window.google && window.google.script && window.google.script.run);
   var S = {
     token: null, user: null, publik: null, katalog: null, rid: 0, detail: {}, backend: '', anak: null, badge: 0, badgeKons: 0, notif: null, notifAt: 0,
-    demo: !!window.CD_DEMO, charts: []
+    demo: !!window.CD_DEMO, charts: [], ingat: {}
   };
 
   // ================================================================ TRANSPORT
@@ -1329,6 +1329,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
   var AKSI_BACA = { gambarGerbang: 1, me: 1, beranda: 1, siswa: 1, rekomendasi: 1, simulasi: 1, katalog: 1, publik: 1, notifikasi: 1, daftarSiswa: 1, statistik: 1,
     antrean: 1, users: 1, settings: 1, infoGerbang: 1, diagnostik: 1, auditLog: 1, dataAlumni: 1, drafRapor: 1, laporanKelas: 1, laporanSiswa: 1,
     ping: 1, ujiBeban: 1, rekomendasiBk: 1, psikotesKelas: 1, narasiKelas: 1 };
+  var AKSI_INGAT = { daftarSiswa: 1, statistik: 1 };
   function api(action, payload, opt) {
     opt = opt || {};
     var ke = 0, mulai = Date.now(), acak = Math.random(), coba = function () { opt.url = urlUntuk(action, ke, acak); return kirimApi(action, payload, opt).catch(ulang); };
@@ -1338,7 +1339,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
       var k = e && e.code, masuk = action === 'login' || action === 'ujiBeban', aman = masuk || AKSI_BACA[action] || action === 'cekNisn';
       var putus = k === 'JARINGAN' || k === 'BUKAN_JSON';
       var batas = opt.tanpaUlang ? 0 : k === 'SIBUK_COBA_LAGI' ? (aman || action === 'daftar' ? 6 : 0)
-        : putus ? (!aman ? 0 : navigator.onLine === false ? 1 : masuk ? (Date.now() - mulai < (S.backend || publikTersimpan() ? 45000 : 12000) ? 99 : 0) : opt.silent ? 2 : 10)
+        : putus ? (!aman ? 0 : navigator.onLine === false ? 1 : masuk ? (Date.now() - mulai < (S.backend || publikTersimpan() ? 45000 : 12000) ? 99 : 0) : opt.silent ? 2 : 4)
           : k === 'WAKTU_HABIS' && action === 'login' ? 1 : 0;   // server yang baru bangun: percobaan kedua biasanya cepat
       if (ke >= batas) {
         if (k !== 'JARINGAN' || opt.silent || IN_GAS || S.demo || !apiUrl()) throw e;
@@ -1346,11 +1347,20 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
       }
       ke++;
       if (opt.saatUlang) opt.saatUlang(ke);
+      else if (!opt.silent) { var mt = $('#view > .loading'); if (mt) mt.innerHTML = '<span class="spin"></span><span>Server belum menjawab, mencoba lagi (' + ke + ')…</span>'; }
       // rapat di awal agar giliran yang kosong langsung terisi, lalu makin jarang bila server memang lama penuh
       var rentang = (ke <= 12 ? 1300 : 3200) / (AKSI_BAGI[action] ? 1 + API_TAMBAHAN.length : 1);
       return sleep(150 + Math.random() * rentang).then(coba);
     }
-    return coba();
+    // berpindah halaman bolak-balik: jawaban yang baru saja diterima (45 detik) dipakai lagi; dibuang begitu ada data yang disimpan
+    var kunci = AKSI_INGAT[action] && !opt.silent && !(payload && payload.segar) ? action + JSON.stringify(payload || {}) : '', ingat = kunci && S.ingat[kunci];
+    if (ingat && ingat.k === S.token && Date.now() - ingat.t < 45000) return Promise.resolve(JSON.parse(ingat.d));
+    if (!AKSI_BACA[action]) S.ingat = {};
+    return coba().then(function (d) {
+      if (kunci) { try { S.ingat[kunci] = { t: Date.now(), k: S.token, d: JSON.stringify(d) }; } catch (e) { /* abaikan */ } }
+      else if (!AKSI_BACA[action]) S.ingat = {};
+      return d;
+    });
   }
   /** fetch ke server gagal tanpa jawaban: bedakan internet yang putus dari server yang menolak pengunjung umum (deployment tidak
    *  berakses "Siapa saja" → Google mengalihkan ke halaman login, yang diblokir browser dan tampak seperti jaringan putus). */
@@ -1399,6 +1409,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
         function (e) { if (selesai) return; selesai = true; clearTimeout(t); no(e); });
     });
     return p.then(function (res) {
+      if (res && res.ms !== undefined) S.msServer = res.ms;
       if (res && res.v && res.v !== S.backend) { S.backend = res.v; updateVersionBadge(); }
       if (!res || !res.ok) {
         var raw = String((res && res.error) || 'KESALAHAN'), i = raw.indexOf(':');
@@ -1768,7 +1779,8 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
    *  tampil ketika aplikasi dibuka lagi, lalu diganti data terbaru dari server. Hanya untuk versi & sesi yang sama, paling lama sehari. */
   function areaSesi() { return store.get('local', 'cd_token') === S.token ? 'local' : 'session'; }
   function simpanDetailLokal(nisn, d) {
-    if (S.demo || !S.user || !d || (S.user.role !== 'siswa' && S.user.role !== 'ortu')) return;
+    // satu slot: siswa/orang tua menyimpan halaman siswa, guru/admin hanya berandanya sendiri ('staf')
+    if (S.demo || !S.user || !d || isStaf() !== (nisn === 'staf')) return;
     try {
       var j = JSON.stringify({ v: APP.VERSION, k: String(S.token).slice(-16), n: nisn, t: Date.now(), d: d });
       if (j.length < 1500000) store.set(areaSesi(), 'cd_detail', j);
@@ -1822,6 +1834,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
     }).catch(function (e) { if (e && e.code === 'SESI_BERAKHIR' && S.token === tok) sesiBerakhir(); });
   }
   function hapusSesi() {
+    S.ingat = {};
     S.token = null; S.user = null; S.detail = {}; S.anak = null; S.badge = 0; S.badgeKons = 0; S.notif = null; S.notifAt = 0;
     ['local', 'session'].forEach(function (a) { store.del(a, 'cd_token'); store.del(a, 'cd_user'); store.del(a, 'cd_detail'); });
   }
@@ -2129,8 +2142,8 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
     var tb = $('#tarik'); if (tb) tb.onclick = function () { tarikData(tb); };
     tampilBell();
     // panggilan pertama ditunda acak (siswa & orang tua), supaya tidak bersaing dengan login satu sekolah
-    if (S.notifAt || S.demo || isStaf()) muatNotif(false);
-    else if (!S.notifTunda) { S.notifTunda = true; setTimeout(function () { S.notifTunda = false; if (S.user) muatNotif(false); }, 4000 + Math.random() * 16000); }
+    if (S.notifAt || S.demo) muatNotif(false);
+    else if (!S.notifTunda) { S.notifTunda = true; setTimeout(function () { S.notifTunda = false; if (S.user) muatNotif(false); }, isStaf() ? 3000 : 4000 + Math.random() * 16000); }
   }
   var ROLE_NAME = { siswa: 'Siswa', ortu: 'Orang tua', wali: 'Wali kelas', bk: 'Guru BK', pimsek: 'Kepala sekolah', admin: 'Admin' };
   /** Letakkan popover (menu akun / notifikasi) tepat di bawah tombolnya, termasuk saat ada bilah demo di atas. */
@@ -2178,6 +2191,11 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
     go('gerbang');
   }
   function jumlahAntrean(a) { return a ? (a.n_to || 0) + (a.n_prestasi || 0) + (a.n_hasil || 0) + (a.n_reset || 0) + (a.n_staf || 0) : 0; }
+  function pasangBadge(a) {
+    if (!a) return;
+    S.badge = jumlahAntrean(a); S.badgeKons = a.n_konseling || 0;
+    [['#badge-verif', S.badge], ['#badge-kons', S.badgeKons]].forEach(function (x) { var b = $(x[0]); if (b) { b.textContent = x[1]; b.hidden = !x[1]; } });
+  }
   function refreshBadge() {
     if (['wali', 'bk', 'admin'].indexOf(role()) < 0) return;
     api('antrean', {}, { silent: true }).then(function (a) {
@@ -2193,7 +2211,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
     tombol.forEach(function (b) { if (b.classList.contains('btn')) busy(b, true, 'Menarik data…'); else { b.disabled = true; b.classList.add('jalan'); b.setAttribute('aria-busy', 'true'); } });
     toast('Menarik data terbaru dari Google Sheet…');
     return api('tarikData').then(function (r) {
-      S.detail = {}; S.publik = null; S.katalog = null; S.notifAt = 0;
+      S.detail = {}; S.publik = null; S.katalog = null; S.notifAt = 0; S.ingat = {};
       store.del('local', 'cd_katalog');
       toast(r.baru_saja ? 'Data terbaru dari Google Sheet sudah dimuat. Prediksi baru saja dihitung ulang (pukul ' + String(r.baru_saja).slice(11, 16) + '), jadi tidak diulang.' : 'Data terbaru dari Google Sheet sudah dimuat · ' + fmt(r.dihitung, 0) + ' siswa dihitung ulang (' + r.detik + ' dtk).');
       refreshBadge();
@@ -3025,10 +3043,18 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
         });
       });
     }
-    refreshBadge();
+    // guru & admin: salinan terakhir tampil seketika, lalu diganti data terbaru; angka antrean ikut di jawaban yang sama
+    var gambar = function (b) { pasangBadge(b.antrean); return r === 'wali' ? berandaWali(ctx, b) : berandaStaf(ctx, b); };
+    var salinan = bacaDetailLokal('staf'), sudah = false;
+    if (salinan) { try { gambar(JSON.parse(JSON.stringify(salinan))); sudah = true; } catch (e) { sudah = false; } }
     return api('beranda').then(function (b) {
-      if (r === 'wali') return berandaWali(ctx, b);
-      return berandaStaf(ctx, b);
+      simpanDetailLokal('staf', b);
+      if (ctx.rid !== S.rid || (sudah && JSON.stringify(b) === JSON.stringify(salinan))) return;
+      S.charts = [];
+      return gambar(b);
+    }, function (e) {
+      if (!sudah || (e && (e.code === 'SESI_BERAKHIR' || e.code === 'WAJIB_GANTI_PASSWORD'))) throw e;
+      toast('Menampilkan data terakhir. ' + pesanError(e), true);
     });
   }
   function berandaOrtuKosong(ctx) {
@@ -5857,6 +5883,24 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
       return { n: n, berhasil: L.length, dalam10: L.filter(function (x) { return x <= 10; }).length, median: di(L, .5), p95: di(L, .95), maks: di(L, 1), proses: di(M, .5), ulangan: ulangan, gagal: gagal, siap: siap };
     });
   }
+  function pasangUjiKecepatan() {
+    var bc = $('#bb-cepat'), out = $('#bb-cepat-hasil');
+    if (!bc) return;
+    bc.onclick = function () {
+      var daftar = [['Sambungan (ping)', 'ping', {}], ['Beranda, dihitung ulang', 'beranda', { segar: true }], ['Beranda', 'beranda', {}], ['Daftar siswa', 'daftarSiswa', { segar: true }], ['Statistik', 'statistik', { segar: true }], ['Antrean verifikasi', 'antrean', { segar: true }]], baris = [];
+      busy(bc, true, 'Mengukur…');
+      daftar.reduce(function (p, x) {
+        return p.then(function () {
+          out.textContent = 'Mengukur: ' + x[0] + '…';
+          var t = Date.now(); S.msServer = null;
+          return api(x[1], x[2], { silent: true, tanpaUlang: true }).then(function () { baris.push([x[0], (Date.now() - t) / 1000, S.msServer === null ? null : S.msServer / 1000]); }, function (e) { baris.push([x[0], (Date.now() - t) / 1000, null, e.code || 'galat']); });
+        });
+      }, Promise.resolve()).then(function () {
+        busy(bc, false);
+        out.innerHTML = '<div class="tablewrap"><table><thead><tr><th>Halaman</th><th class="num">Total (dtk)</th><th class="num">Kerja server (dtk)</th></tr></thead><tbody>' + baris.map(function (b) { return '<tr><td>' + esc(b[0]) + (b[3] ? ' · ' + esc(b[3]) : '') + '</td><td class="num">' + fmt(b[1], 1) + '</td><td class="num">' + (b[2] === null || b[2] === undefined ? '—' : fmt(b[2], 1)) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+      });
+    };
+  }
   function pasangUjiBeban() {
     var bs = $('#bb-siap'), bu = $('#bb-uji'), out = $('#bb-hasil');
     if (bs) bs.onclick = function () {
@@ -5885,6 +5929,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
         '<div class="grid-2"><div class="card stack"><h2>Tarik data &amp; hitung ulang</h2><p class="small ink2">Setelah data diketik atau diubah langsung di Google Sheet (nilai rapor, hasil TO, data siswa, kalender, pengaturan), tekan <b>Tarik data dari Google Sheet</b> agar aplikasi langsung memakai data terbaru dan prediksi semua siswa dihitung ulang. Hitung ulang juga berjalan otomatis setiap malam bila jadwal dipasang dari menu spreadsheet.</p><div class="row"><button class="btn" id="al-tarik">' + ic('refresh') + 'Tarik data dari Google Sheet</button><button class="btn ghost" id="al-hitung">Hitung ulang saja</button></div><p class="small muted">Terakhir dihitung: ' + esc(d.terakhir_dihitung || 'belum pernah') + '</p></div>' +
         '<div class="card stack"><h2>Versi</h2><dl class="kv"><dt>index.html</dt><dd>' + APP.VERSION + '</dd><dt>Backend</dt><dd>' + esc(d.versi_backend) + ' ' + (beda ? pill('berbeda', 'crit') : pill('sama', 'ok')) + '</dd>' +
           (d.versi_file ? '<dt>File Apps Script</dt><dd>' + Object.keys(d.versi_file).map(function (k) { return esc(k) + ' ' + esc(d.versi_file[k]); }).join(' · ') + '</dd>' : '') + '<dt>Mode</dt><dd>' + (S.demo ? 'demo di browser' : IN_GAS ? 'dibuka dari URL Apps Script' : 'hosting statis (GitHub Pages)') + '</dd><dt>Database</dt><dd>' + esc(d.db) + '</dd><dt>Zona waktu</dt><dd>' + esc(d.zona) + '</dd><dt>Jadwal otomatis</dt><dd>' + (d.triggers.length ? esc(d.triggers.join(', ')) : '<span style="color:var(--crit-ink)">belum dipasang</span>') + (d.triggers.length && d.triggers.length < 4 ? ' <span class="small" style="color:var(--warn-ink)">— pasang ulang dari menu spreadsheet agar 4 jadwal aktif</span>' : '') + '</dd></dl></div></div>' +
+        '<div class="card stack"><h2>Kecepatan server</h2><p class="small ink2">Mengukur lama tiap halaman: waktu total yang dirasakan pengguna dan waktu kerja server. Selisihnya adalah waktu jaringan dan antrean Google.</p><div class="row"><button class="btn small" type="button" id="bb-cepat">' + ic('clock') + 'Uji kecepatan</button></div><div id="bb-cepat-hasil" class="small" role="status" aria-live="polite"></div></div>' +
         '<div class="card stack" id="kartu-beban"><h2>Login serentak</h2><p class="small ink2">Sebelum satu sekolah masuk bersamaan, tekan <b>Siapkan</b> (berlaku 6 jam; otomatis juga tiap pagi). Lalu tekan <b>Uji</b> untuk mengirim login tiruan serentak ke server sungguhan dan melihat berapa detik selesainya. Jangan menguji saat siswa sedang memakai aplikasi.</p>' +
           '<div class="row"><button class="btn small" type="button" id="bb-siap">' + ic('check') + 'Siapkan login serentak</button>' + (role() === 'admin' ? '<label class="row small" style="gap:6px">Jumlah <input id="bb-n" type="number" min="10" max="600" value="400" style="width:84px"></label><button class="btn ghost small" type="button" id="bb-uji">' + ic('chart') + 'Uji beban</button>' : '') + '</div><div id="bb-hasil" class="small" role="status" aria-live="polite"></div></div>' +
         (role() === 'admin' ? '<div class="card stack"><h2>Cadangan database</h2><p class="small ink2">Salinan spreadsheet disimpan di folder Drive <span class="mono">CareerDeck_Backup</span>. Jadwal harian (23.00) menyimpan ' + esc(String(d.backup_simpan || 14)) + ' salinan terakhir; salinan manual dan salinan sebelum kenaikan kelas tidak dihapus otomatis.</p><div class="row"><button class="btn soft" id="al-backup">' + ic('database') + 'Buat cadangan sekarang</button><span class="small muted" id="al-backup-info">Terakhir: ' + esc(d.terakhir_backup || 'belum pernah') + '</span></div></div>' : '') +
@@ -5892,6 +5937,7 @@ textarea.narasi-isian { min-height: 96px; resize: vertical; line-height: 1.55; f
         (!IN_GAS && !S.demo ? '<div class="card stack"><h2>Alamat server (Apps Script)</h2><p class="small mono" style="word-break:break-all">' + esc(apiUrl()) + '</p>' +
           (API_TERTANAM ? '<p class="small muted">Tertanam di index.html, jadi semua perangkat langsung memakai alamat ini tanpa pengaturan. Bila membuat deployment baru (URL /exec berubah), ganti baris CAREERDECK_API_URL di index.html lalu upload ulang.</p>' : '<div><a class="btn ghost small" href="#konfigurasi">Ubah</a></div>') + '</div>' : '');
       pasangUjiBeban();
+      pasangUjiKecepatan();
       var b = $('#al-hitung'); if (b) b.onclick = function () { hitungUlang(b); };
       var bt = $('#al-tarik'); if (bt) bt.onclick = function () { tarikData(bt); };
       var bb = $('#al-backup');
