@@ -1680,7 +1680,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
 
   // ================================================================ KONFIGURASI
   var APP = {
-    VERSION: '2.1.0',
+    VERSION: '2.2.0',
     // URL Web App Apps Script untuk hosting di luar Apps Script (GitHub Pages). Sudah ditanam di index.html
     // (baris window.CAREERDECK_API_URL di <head>), jadi aplikasi langsung terhubung tanpa halaman pengaturan.
     API_URL: String(window.CAREERDECK_API_URL || '').trim()
@@ -1773,7 +1773,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
   var BATAS_WAKTU = { login: 30000, laporanKelas: 180000, laporanSiswa: 90000, pemeriksaan: 340000, perbaikiOtomatis: 340000, tarikData: 340000,
     hitungUlang: 340000, imporRapor: 340000, imporTO: 340000, imporSiswa: 340000, imporRekomendasiBk: 180000, finalkanRapor: 200000,
     backupSekarang: 340000, tahunAjaranBaru: 340000, simpanSettings: 120000, imporNilai: 340000, hitungRingkasanNilai: 340000, imporPsikometri: 340000,
-    simpanPsikotes: 340000, siapkanMassal: 340000 };
+    simpanPsikotes: 340000, siapkanMassal: 340000, setupSpreadsheet: 340000 };
   var BATAS_BAWAAN = +window.CD_BATAS_UJI || 60000;   // CD_BATAS_UJI hanya dipakai pengujian otomatis
   // aksi yang hanya membaca: aman diulang otomatis sekali bila koneksi terputus sesaat
   var AKSI_BACA = { gambarGerbang: 1, latar: 1, me: 1, beranda: 1, siswa: 1, rekomendasi: 1, simulasi: 1, katalog: 1, publik: 1, notifikasi: 1, daftarSiswa: 1, statistik: 1,
@@ -1790,7 +1790,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
       var putus = k === 'JARINGAN' || k === 'BUKAN_JSON';
       var batas = opt.tanpaUlang ? 0 : k === 'SIBUK_COBA_LAGI' ? (aman || action === 'daftar' ? 6 : 0)
         : putus ? (!aman ? 0 : navigator.onLine === false ? 1 : masuk ? (Date.now() - mulai < (S.backend || publikTersimpan() ? 45000 : 12000) ? 99 : 0) : opt.silent ? 2 : 4)
-          : k === 'WAKTU_HABIS' && action === 'login' ? 1 : 0;   // server yang baru bangun: percobaan kedua biasanya cepat
+          : k === 'WAKTU_HABIS' ? (action === 'login' ? 1 : AKSI_BACA[action] && !BATAS_WAKTU[action] ? 2 : 0) : 0;   // server yang baru bangun: percobaan berikutnya biasanya cepat, karena datanya sudah selesai dimuat
       if (ke >= batas) {
         if (k !== 'JARINGAN' || opt.silent || IN_GAS || S.demo || !apiUrl()) throw e;
         return sebabPutus(apiUrl()).then(function (kode) { throw new ApiError(kode, e.message); });
@@ -1845,7 +1845,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
           try { return JSON.parse(t); } catch (e) { throw new ApiError('BUKAN_JSON', t.slice(0, 80)); }
         }, function (e) { if (e instanceof ApiError) throw e; throw new ApiError('JARINGAN', e && e.message); });
     }
-    var ms = opt.timeout || (window.CD_BATAS_UJI ? BATAS_BAWAAN : BATAS_WAKTU[action] || BATAS_BAWAAN);
+    var ms = opt.timeout || (window.CD_BATAS_UJI ? BATAS_BAWAAN : BATAS_WAKTU[action] || (AKSI_BACA[action] ? Math.min(45000, BATAS_BAWAAN) : BATAS_BAWAAN));
     p = new Promise(function (ok, no) {
       var selesai = false;
       var t = setTimeout(function () {
@@ -1876,7 +1876,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
     AKSES_DITOLAK: 'Anda tidak punya akses ke data ini.',
     SIBUK_COBA_LAGI: 'Server sedang sibuk. Coba lagi beberapa detik lagi.',
     JARINGAN: 'Tidak dapat terhubung ke server. Periksa koneksi internet, lalu coba lagi.' + (IN_GAS ? ' Bila Anda masuk ke beberapa akun Google sekaligus di browser ini, buka aplikasi di jendela Samaran/Incognito atau keluar dulu dari akun Google lain.' : ''),
-    WAKTU_HABIS: 'Server terlalu lama menjawab (koneksi lambat atau server sedang sibuk). Tekan Coba lagi.',
+    WAKTU_HABIS: 'Server terlalu lama menjawab (koneksi lambat atau server sedang sibuk). Tekan Coba lagi.' + (IN_GAS ? ' Bila terus begini, buka aplikasi di jendela Samaran/Incognito atau keluar dulu dari akun Google lain.' : ''),
     BUKAN_JSON: 'Server tidak mengembalikan data. Admin: di Apps Script buka Terapkan › Kelola deployment, pastikan akses "Siapa saja" dan alamat /exec-nya benar.',
     AKSES_SERVER: 'Internet Anda baik, tetapi server Career Deck belum bisa dihubungi. Coba lagi sebentar; bila tetap begini, beri tahu admin sekolah (halaman Periksa server).',
     BELUM_DIKONFIGURASI: 'URL API belum diatur. Buka halaman Konfigurasi.',
@@ -3592,7 +3592,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
       var j = null;
       try { j = JSON.parse(t); } catch (e) { /* bukan JSON */ }
       var versi = j && (j.v || (j.data && j.data.versi) || j.versi);
-      return j && j.ok && versi ? { status: 'baik', versi: String(versi), ms: Date.now() - t0, sisa: j.data && j.data.bersih === false ? String(j.data.pesan || '') : '' } : { status: 'lain' };
+      return j && j.ok && versi ? { status: 'baik', versi: String(versi), ms: Date.now() - t0, sisa: j.data && j.data.bersih === false ? String(j.data.pesan || '') : '', setup: j.data && j.data.setup ? String(j.data.setup) : '' } : { status: 'lain' };
     }, function () {
       if (navigator.onLine === false) return { status: 'internet' };
       if (!/^https?:$/.test(location.protocol)) return { status: 'tutup' };
@@ -3618,7 +3618,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
     var kabar = function (el, r, baru) {
       if (ctx.rid !== S.rid) return;
       var isi = {
-        baik: ['t-ok', 'check', '<b>Server terhubung.</b> Versi ' + esc(r.versi || '') + ', menjawab dalam ' + fmt((r.ms || 0) / 1000, 1) + ' detik.' + (r.versi && r.versi !== APP.VERSION ? ' Versi tampilan ini ' + APP.VERSION + ': samakan Code.gs dan index.html, lalu buat Versi baru di Kelola deployment.' : '') + (r.sisa ? ' <b>' + esc(r.sisa) + '</b>' : '')],
+        baik: ['t-ok', 'check', '<b>Server terhubung.</b> Versi ' + esc(r.versi || '') + ', menjawab dalam ' + fmt((r.ms || 0) / 1000, 1) + ' detik.' + (r.versi && r.versi !== APP.VERSION ? ' Versi tampilan ini ' + APP.VERSION + ': samakan Code.gs dan index.html, lalu buat Versi baru di Kelola deployment.' : '') + (r.sisa ? ' <b>' + esc(r.sisa) + '</b>' : '') + (r.setup ? '<br>Google Sheet: ' + esc(r.setup) : '')],
         tutup: ['t-crit', 'alert', '<b>Internet baik, tetapi server tidak bisa dibuka.</b> Aksesnya belum "Siapa saja", atau deployment-nya sudah dihapus. ' + (baru ? 'Periksa lagi langkah 2, lalu salin ulang alamatnya.' : 'Bila deployment masih ada: Kelola deployment › Edit › Versi baru › akses Siapa saja. Bila sudah tidak ada: ganti alamat di bawah.')],
         lain: ['t-crit', 'alert', '<b>Alamat ini menjawab, tetapi bukan server Career Deck yang siap.</b> Pastikan Code.gs sudah ditempel dan dibuat Versi baru.'],
         lambat: ['t-warn', 'alert', '<b>Server tidak menjawab dalam 30 detik.</b> Coba lagi; bila berulang, buka Apps Script › Eksekusi untuk melihat galatnya.'],
@@ -6651,6 +6651,7 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
         '<div class="grid-2"><div class="card stack"><h2>Tarik data &amp; hitung ulang</h2><p class="small ink2">Setelah data diketik atau diubah langsung di Google Sheet (nilai rapor, hasil TO, data siswa, kalender, pengaturan), tekan <b>Tarik data dari Google Sheet</b> agar aplikasi langsung memakai data terbaru dan prediksi semua siswa dihitung ulang. Hitung ulang juga berjalan otomatis setiap malam bila jadwal dipasang dari menu spreadsheet.</p><div class="row"><button class="btn" id="al-tarik">' + ic('refresh') + 'Tarik data dari Google Sheet</button><button class="btn ghost" id="al-hitung">Hitung ulang saja</button></div><p class="small muted">Terakhir dihitung: ' + esc(d.terakhir_dihitung || 'belum pernah') + '</p></div>' +
         '<div class="card stack"><h2>Versi</h2><dl class="kv"><dt>index.html</dt><dd>' + APP.VERSION + '</dd><dt>Backend</dt><dd>' + esc(d.versi_backend) + ' ' + (beda ? pill('berbeda', 'crit') : pill('sama', 'ok')) + '</dd>' +
           (d.versi_file ? '<dt>File Apps Script</dt><dd>' + Object.keys(d.versi_file).map(function (k) { return esc(k) + ' ' + esc(d.versi_file[k]); }).join(' · ') + '</dd>' : '') + '<dt>Mode</dt><dd>' + (S.demo ? 'demo di browser' : IN_GAS ? 'dibuka dari URL Apps Script' : 'hosting statis (GitHub Pages)') + '</dd><dt>Database</dt><dd>' + esc(d.db) + '</dd><dt>Zona waktu</dt><dd>' + esc(d.zona) + '</dd><dt>Jadwal otomatis</dt><dd>' + (d.triggers.length ? esc(d.triggers.join(', ')) : '<span style="color:var(--crit-ink)">belum dipasang</span>') + (d.triggers.length && d.triggers.length < 4 ? ' <span class="small" style="color:var(--warn-ink)">— pasang ulang dari menu spreadsheet agar 4 jadwal aktif</span>' : '') + '</dd></dl></div></div>' +
+        (role() === 'admin' ? '<div class="card stack"><h2>Setup spreadsheet</h2><p class="small ink2">Mengenali semua sheet di Google Sheet, melengkapi sheet dan kolom yang belum ada, memasang jadwal otomatis, dan memuat semua data agar halaman cepat. Tidak menghapus data.</p><div class="row"><button class="btn" type="button" id="al-setup">' + ic('database') + 'Jalankan setup spreadsheet</button></div><div id="al-setup-hasil" class="small" role="status" aria-live="polite"></div></div>' : '') +
         '<div class="card stack"><h2>Kecepatan server</h2><p class="small ink2">Mengukur lama tiap halaman: waktu total yang dirasakan pengguna dan waktu kerja server. Selisihnya adalah waktu jaringan dan antrean Google.</p><div class="row"><button class="btn small" type="button" id="bb-cepat">' + ic('clock') + 'Uji kecepatan</button></div><div id="bb-cepat-hasil" class="small" role="status" aria-live="polite"></div></div>' +
         '<div class="card stack" id="kartu-beban"><h2>Login serentak</h2><p class="small ink2">Sebelum satu sekolah masuk bersamaan, tekan <b>Siapkan</b> (berlaku 6 jam; otomatis juga tiap pagi). Lalu tekan <b>Uji</b> untuk mengirim login tiruan serentak ke server sungguhan dan melihat berapa detik selesainya. Jangan menguji saat siswa sedang memakai aplikasi.</p>' +
           '<div class="row"><button class="btn small" type="button" id="bb-siap">' + ic('check') + 'Siapkan login serentak</button>' + (role() === 'admin' ? '<label class="row small" style="gap:6px">Jumlah <input id="bb-n" type="number" min="10" max="600" value="400" style="width:84px"></label><button class="btn ghost small" type="button" id="bb-uji">' + ic('chart') + 'Uji beban</button>' : '') + '</div><div id="bb-hasil" class="small" role="status" aria-live="polite"></div></div>' +
@@ -6660,6 +6661,17 @@ tbody tr.klik:hover { background: color-mix(in srgb, var(--brand) 7%, transparen
           (API_TERTANAM ? '<p class="small muted">Tertanam di index.html, jadi semua perangkat langsung memakai alamat ini tanpa pengaturan. Bila membuat deployment baru (URL /exec berubah), buka <a href="#cek-server">Periksa server</a>, tempel alamat baru, lalu unggah index.html yang dihasilkan ke GitHub.</p>' : '<div><a class="btn ghost small" href="#konfigurasi">Ubah</a></div>') + '</div>' : '');
       pasangUjiBeban();
       pasangUjiKecepatan();
+      var bs = $('#al-setup');
+      if (bs) bs.onclick = function () {
+        var h = $('#al-setup-hasil');
+        busy(bs, true, 'Memeriksa semua sheet…'); h.innerHTML = '';
+        api('setupSpreadsheet', {}).then(function (r) {
+          busy(bs, false);
+          h.innerHTML = '<div class="banner ' + (r.masalah.length ? 't-warn' : 't-ok') + '">' + ic(r.masalah.length ? 'alert' : 'check') + '<div><b>' + r.siap + ' dari ' + r.total + ' sheet siap</b> (' + r.detik + ' detik).' + r.masalah.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + '</div></div>' +
+            (r.perubahan.length ? '<details style="margin-top:8px"><summary>' + r.perubahan.length + ' hal diperbaiki</summary><ul>' + r.perubahan.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></details>' : '') +
+            '<div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Sheet</th><th>Status</th><th class="num">Baris</th><th class="num">Kolom</th><th>Catatan</th></tr></thead><tbody>' + r.sheet.map(function (x) { return '<tr><td class="mono">' + esc(x.nama) + '</td><td>' + (x.status === 'siap' ? pill('Siap', 'ok') : x.status === 'gagal' ? pill('Gagal dibaca', 'crit') : pill('Sheet lain', 'neutral')) + '</td><td class="num">' + fmt(x.baris, 0) + '</td><td class="num">' + fmt(x.kolom, 0) + '</td><td>' + esc(x.catatan) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+        }).catch(function (e) { busy(bs, false); toast(pesanError(e), true); });
+      };
       var b = $('#al-hitung'); if (b) b.onclick = function () { hitungUlang(b); };
       var bt = $('#al-tarik'); if (bt) bt.onclick = function () { tarikData(bt); };
       var bb = $('#al-backup');
